@@ -427,3 +427,28 @@ button.accent {
       text-shadow: none;
   }
 }
+/* Session bootstrap (loading /auth/me) and screens a role does not open. */
+.session-state {
+  min-height: 60vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--text-muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+.session-state-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.no-permission {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-muted);
+  font-size: 14px;
+}

@@ -1,21 +1,29 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate, Location } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { authApi } from '../api/services';
+import { authApi, ApiError, SessionEndReason } from '../api/services';
 import LanguageSelector from '../components/LanguageSelector';
 import './Login.css';
 
 interface LoginProps {
+    isAuthenticated: boolean;
     onLogin: () => void;
+    // Set when the previous session ended on its own (expired token, deactivated account).
+    sessionEnd: SessionEndReason | null;
 }
 
-export default function Login({ onLogin }: LoginProps) {
+export default function Login({ isAuthenticated, onLogin, sessionEnd }: LoginProps) {
     const { t } = useTranslation();
     const navigate = useNavigate();
+    const location = useLocation();
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
     const [isLoading, setIsLoading] = useState(false);
+
+    // The page the user was on when the session ended (set by RequireAuth in App.tsx).
+    const from = (location.state as { from?: Location } | null)?.from;
+    const returnTo = from ? `${from.pathname}${from.search}${from.hash}` : '/overview';
 
     const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -30,13 +38,21 @@ export default function Login({ onLogin }: LoginProps) {
 
             localStorage.setItem('access_token', response.access_token);
             onLogin();
-            navigate('/overview', { replace: true });
+            navigate(returnTo, { replace: true });
         } catch (err: any) {
-            setError(err.message || 'Login failed. Please check your credentials.');
+            if (err instanceof ApiError && err.status === 400 && err.detail === 'Inactive user') {
+                setError(t('auth.inactiveUser'));
+            } else {
+                setError(err.message || 'Login failed. Please check your credentials.');
+            }
         } finally {
             setIsLoading(false);
         }
     };
+
+    const sessionNotice = sessionEnd === 'inactive'
+        ? t('auth.inactiveUser')
+        : sessionEnd === 'expired' ? t('auth.sessionExpired') : '';
 
     const [isScanning, setIsScanning] = useState(false);
 
@@ -46,6 +62,10 @@ export default function Login({ onLogin }: LoginProps) {
             setIsScanning(false);
         }, 1000);
     };
+
+    if (isAuthenticated) {
+        return <Navigate to={returnTo} replace />;
+    }
 
     return (
         <div className={`login-container ${isScanning ? 'scanning-active' : ''}`}>
@@ -78,7 +98,9 @@ export default function Login({ onLogin }: LoginProps) {
                         />
                     </div>
 
-                    {error && <div className="error-text">{error}</div>}
+                    {error
+                        ? <div className="error-text">{error}</div>
+                        : sessionNotice && <div className="error-text">{sessionNotice}</div>}
 
                     <button type="submit" className="primary full-width mt-4" disabled={isLoading}>
                         {isLoading ? 'Logging in...' : t('login')}

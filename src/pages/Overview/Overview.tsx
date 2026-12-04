@@ -2,17 +2,18 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Wifi, Users, LayoutGrid, Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { farmsApi, usersApi, devicesApi, zonesApi, automationsApi } from '../../api/services';
-import { Farm, Zone, Device, AutomationScene, FleetFrequencyResponse } from '../../types';
+import { usersApi, devicesApi, zonesApi, automationsApi } from '../../api/services';
+import { useSession } from '../../auth/session';
+import { MyFarmResponse, Zone, Device, AutomationScene, FleetFrequencyResponse } from '../../types';
 import './Overview.css';
 
 interface FarmHealthRow {
-    farm: Farm;
+    farm: MyFarmResponse;
     zoneCount: number;
 }
 
 interface FarmScaleData {
-    farm: Farm;
+    farm: MyFarmResponse;
     zones: number;
     devices: number;
     automations: number;
@@ -21,9 +22,12 @@ interface FarmScaleData {
 export default function Overview() {
     const { t } = useTranslation();
     const navigate = useNavigate();
+    // The user's own farms (every farm for a super admin) — GET /farms is super admin only.
+    const { myFarms: farms, canManageMembers } = useSession();
 
-    const [farmCount, setFarmCount] = useState(0);
-    const [userCount, setUserCount] = useState(0);
+    const farmCount = farms.length;
+    // Read only for users who get the Users screen; shown as '—' otherwise.
+    const [userCount, setUserCount] = useState<number | null>(null);
     const [deviceCount, setDeviceCount] = useState(0);
     const [automationFiresToday, setAutomationFiresToday] = useState(0);
     const [enabledRulesCount, setEnabledRulesCount] = useState(0);
@@ -34,17 +38,17 @@ export default function Overview() {
     const [farmScaleData, setFarmScaleData] = useState<FarmScaleData[]>([]);
     const [loadingScale, setLoadingScale] = useState(true);
 
-    // Fetch farms, users, devices, and automation counts
+    useEffect(() => {
+        if (!canManageMembers) return;
+        usersApi.getAll()
+            .then(users => setUserCount(users.length))
+            .catch(err => console.error("Failed to load user count in Overview", err));
+    }, [canManageMembers]);
+
+    // Fetch devices, zones, and automation counts per farm
     useEffect(() => {
         const fetchCounts = async () => {
             try {
-                const [farms, users] = await Promise.all([
-                    farmsApi.getAll(),
-                    usersApi.getAll()
-                ]);
-                setFarmCount(farms.length);
-                setUserCount(users.length);
-
                 // Fetch devices, zones, and automations per farm in parallel
                 const perFarmResults = await Promise.all(
                     farms.map(async (farm) => {
@@ -92,7 +96,7 @@ export default function Overview() {
             }
         };
         fetchCounts();
-    }, []);
+    }, [farms]);
 
     // Fetch heatmap data + compute today's fires
     useEffect(() => {
@@ -143,7 +147,7 @@ export default function Overview() {
                 </div>
                 <div className="metric-card panel">
                     <div className="metric-title"><Users size={14} /> {t('nav.users').toUpperCase()}</div>
-                    <div className="metric-value">{userCount}</div>
+                    <div className="metric-value">{userCount ?? '—'}</div>
                     <div className="metric-trend positive">{t('overview.activeCount')}</div>
                 </div>
                 <div className="metric-card panel">

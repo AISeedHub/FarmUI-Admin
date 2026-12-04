@@ -12,8 +12,12 @@ Tài liệu này liệt kê chi tiết toàn bộ các API endpoint backend mà 
   Authorization: Bearer <access_token>
   Content-Type: application/json
   ```
-  Token được lưu trữ và lấy từ `localStorage.getItem('access_token')`.
-- **Xử lý lỗi** — Bất kỳ phản hồi HTTP nào không có mã trạng thái dạng 2xx sẽ kích hoạt quăng lỗi (`throw new Error("API Error: <status> <statusText>")`).
+  Token được lưu trữ và lấy từ `localStorage.getItem('access_token')`. Header này chỉ được gắn ở **một chỗ** — hàm `request()` trong `services.ts` — và hàm đó chỉ nhận path tương đối của FarmBE, nên token không bao giờ đi tới host khác (URL stream camera, Dashboard…).
+- **Xử lý lỗi** — Bất kỳ phản hồi HTTP nào không có mã trạng thái dạng 2xx sẽ quăng `ApiError` (giữ `status` và `detail`). Rẽ nhánh theo `status`, không theo text:
+  - `401` → xoá token, phát sự kiện `auth:expired` → về trang login một lần, nhớ trang đang mở để quay lại sau khi đăng nhập. Chỉ request mang đúng token hiện tại mới kết thúc phiên (401 đến muộn từ phiên cũ không đá phiên mới).
+  - `400` với `detail = "Inactive user"` → đăng xuất và báo tài khoản bị vô hiệu hoá. Các `400` khác chỉ là lỗi thường.
+  - `403` → `err.message` là câu "không có quyền" đã dịch, kèm lý do của FarmBE trong ngoặc; không tự retry.
+- **Quyền trên UI** — Sau khi đăng nhập, `SessionProvider` đọc `GET /auth/me` + `GET /auth/me/farms` một lần; các màn hình dùng `useSession()` để ẩn thao tác ghi mà role không cho phép. FarmBE vẫn là chốt chặn thật.
 
 ---
 
@@ -74,8 +78,9 @@ Tài liệu này liệt kê chi tiết toàn bộ các API endpoint backend mà 
 | Tên phương thức | HTTP | Endpoint | Request Body | Response Type | Ghi chú |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `authApi.login` | `POST` | `/auth/login` | `{ username, password }` | `{ access_token, token_type }` | Đăng nhập hệ thống (không cần token). |
+| `authApi.getMe` | `GET` | `/auth/me` | — | `UserResponse` | User đang đăng nhập, gồm `global_role` (`super_admin` \| `user`). |
 | `authApi.getUsers` | `GET` | `/users` | — | `UserResponse[]` | Lấy danh sách toàn bộ user trên hệ thống. |
-| `authApi.getMyFarms` | `GET` | `/auth/me/farms` | — | `MyFarmResponse[]` | Lấy danh sách các farm mà user hiện tại được quyền truy cập. |
+| `authApi.getMyFarms` | `GET` | `/auth/me/farms` | — | `MyFarmResponse[]` | Các farm user hiện tại là thành viên, kèm `role` trong từng farm. Super admin nhận mọi farm với `role = null`. Mọi danh sách/picker farm ngoài các màn hình chỉ-super-admin đều dùng endpoint này (từ wave 2, `GET /farms` chỉ còn cho super admin). |
 
 ---
 
