@@ -371,6 +371,7 @@ export default function FarmDetail() {
         const processedData = {
             ...deviceModal.data,
             unit_id: deviceModal.data.unit_id !== undefined && String(deviceModal.data.unit_id) !== '' ? Number(deviceModal.data.unit_id) : 1,
+            display_order: deviceModal.data.display_order !== undefined && String(deviceModal.data.display_order) !== '' ? Number(deviceModal.data.display_order) : 1,
             zone_id: deviceModal.data.zone_id || null,
             // "" is a 422 — no group is always sent as null.
             group_code: deviceModal.data.group_code || null,
@@ -889,7 +890,7 @@ export default function FarmDetail() {
                                         <div className="column-header-row">
                                             <h3 className="column-title">{t('detail.devices')}</h3>
                                             {configEditMode && selectedZoneId && selectedZoneId !== 'unassigned' && (
-                                                <button className="add-btn-small" onClick={() => setDeviceModal({ isOpen: true, type: 'new', data: { is_active: true, device_kind: 'sensor', device_type: 'sensor_group', unit_id: zones.find(z => z.id === selectedZoneId)?.default_unit_id || 1, zone_id: selectedZoneId, displayNamesStr: emptyDisplayNamesText() } })}>
+                                                <button className="add-btn-small" onClick={() => setDeviceModal({ isOpen: true, type: 'new', data: { is_active: true, device_kind: 'sensor', device_type: 'sensor_group', unit_id: zones.find(z => z.id === selectedZoneId)?.default_unit_id || 1, display_order: currentZoneDevices.length + 1, zone_id: selectedZoneId, displayNamesStr: emptyDisplayNamesText() } })}>
                                                     <Plus size={12} /> {t('btn.addDevice')}
                                                 </button>
                                             )}
@@ -1266,6 +1267,10 @@ export default function FarmDetail() {
                             <div className="form-group">
                                 <label>{t('detail.unitId')}</label>
                                 <input type="number" value={deviceModal.data.unit_id ?? 1} onChange={e => setDeviceModal({ ...deviceModal, data: { ...deviceModal.data, unit_id: Number(e.target.value) } })} />
+                            </div>
+                            <div className="form-group">
+                                <label>{t('detail.displayOrder')}</label>
+                                <input type="number" value={deviceModal.data.display_order ?? 1} onChange={e => setDeviceModal({ ...deviceModal, data: { ...deviceModal.data, display_order: Number(e.target.value) } })} />
                             </div>
                         </div>
                         <div className="modal-actions">
