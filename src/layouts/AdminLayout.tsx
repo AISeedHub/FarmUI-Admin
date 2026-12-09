@@ -14,7 +14,8 @@ import {
     Menu,
     X
 } from 'lucide-react';
-import { farmsApi, usersApi } from '../api/services';
+import { usersApi } from '../api/services';
+import { useSession } from '../auth/session';
 import LanguageSelector from '../components/LanguageSelector';
 import './AdminLayout.css';
 
@@ -28,9 +29,11 @@ interface AdminLayoutProps {
 export default function AdminLayout({ onLogout }: AdminLayoutProps) {
     const { t } = useTranslation();
     const { pathname } = useLocation();
+    const { myFarms, isSuperAdmin, canManageMembers } = useSession();
 
-    const [farmCount, setFarmCount] = useState(6);
-    const [userCount, setUserCount] = useState(13);
+    const farmCount = myFarms.length;
+    // Only read for users who get the Users screen; '—' otherwise or until it loads.
+    const [userCount, setUserCount] = useState<number | null>(null);
     // Dưới 900px sidebar là drawer trượt từ trái; từ 900px trở lên nó luôn hiện và
     // state này bị CSS bỏ qua hoàn toàn.
     const [navOpen, setNavOpen] = useState(false);
@@ -43,20 +46,11 @@ export default function AdminLayout({ onLogout }: AdminLayoutProps) {
     };
 
     useEffect(() => {
-        const fetchCounts = async () => {
-            try {
-                const [farms, users] = await Promise.all([
-                    farmsApi.getAll(),
-                    usersApi.getAll()
-                ]);
-                setFarmCount(farms.length);
-                setUserCount(users.length);
-            } catch (err) {
-                console.error("Failed to load counts in AdminLayout", err);
-            }
-        };
-        fetchCounts();
-    }, []);
+        if (!canManageMembers) return;
+        usersApi.getAll()
+            .then(users => setUserCount(users.length))
+            .catch(err => console.error("Failed to load user count in AdminLayout", err));
+    }, [canManageMembers]);
 
     // Điều hướng xong thì đóng drawer, nếu không nó che luôn trang vừa mở.
     useEffect(() => setNavOpen(false), [pathname]);
@@ -87,7 +81,7 @@ export default function AdminLayout({ onLogout }: AdminLayoutProps) {
                     <Cpu className="brand-logo" size={24} />
                     <div className="brand-text">
                         <h3>AISEED Corp. <span className="subtitle">· Admin</span></h3>
-                        <p className="brand-meta">{t('brand.meta', { farms: farmCount, users: userCount })}</p>
+                        <p className="brand-meta">{t('brand.meta', { farms: farmCount, users: userCount ?? '—' })}</p>
                     </div>
                 </div>
 
@@ -135,19 +129,23 @@ export default function AdminLayout({ onLogout }: AdminLayoutProps) {
                             <span>{t('nav.farms')}</span>
                             <span className="badge">{farmCount}</span>
                         </NavLink>
-                        <NavLink to="/users" className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}>
-                            <Users size={18} />
-                            <span>{t('nav.users')}</span>
-                            <span className="badge">{userCount}</span>
-                        </NavLink>
+                        {canManageMembers && (
+                            <NavLink to="/users" className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}>
+                                <Users size={18} />
+                                <span>{t('nav.users')}</span>
+                                <span className="badge">{userCount ?? '—'}</span>
+                            </NavLink>
+                        )}
                     </div>
 
                     <div className="nav-group">
                         <h4 className="nav-group-title">{t('nav.platform')}</h4>
-                        <NavLink to="/notifications" className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}>
-                            <Bell size={18} />
-                            <span>{t('nav.notifications')}</span>
-                        </NavLink>
+                        {isSuperAdmin && (
+                            <NavLink to="/notifications" className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}>
+                                <Bell size={18} />
+                                <span>{t('nav.notifications')}</span>
+                            </NavLink>
+                        )}
                         <NavLink to="/roles" className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}>
                             <Shield size={18} />
                             <span>{t('nav.roles')}</span>
@@ -156,14 +154,18 @@ export default function AdminLayout({ onLogout }: AdminLayoutProps) {
                             <BarChart3 size={18} />
                             <span>{t('nav.analytics')}</span>
                         </NavLink>
-                        <NavLink to="/ai-usage" className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}>
-                            <Sparkles size={18} />
-                            <span>{t('nav.aiUsage')}</span>
-                        </NavLink>
-                        <NavLink to="/health" className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}>
-                            <Activity size={18} />
-                            <span>{t('nav.health')}</span>
-                        </NavLink>
+                        {isSuperAdmin && (
+                            <>
+                                <NavLink to="/ai-usage" className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}>
+                                    <Sparkles size={18} />
+                                    <span>{t('nav.aiUsage')}</span>
+                                </NavLink>
+                                <NavLink to="/health" className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}>
+                                    <Activity size={18} />
+                                    <span>{t('nav.health')}</span>
+                                </NavLink>
+                            </>
+                        )}
                     </div>
 
                     <div className="fleet-status-panel">

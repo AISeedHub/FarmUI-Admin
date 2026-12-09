@@ -1,17 +1,23 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Plus, Search, Loader2, Globe, Edit2, Trash2 } from 'lucide-react';
-import { usersApi, farmsApi, farmUsersApi } from '../../api/services';
-import { UserResponse, Farm, FarmUserDetail, UserCreate } from '../../types';
+import { usersApi, farmUsersApi } from '../../api/services';
+import { useSession } from '../../auth/session';
+import { UserResponse, FarmUserDetail, UserCreate } from '../../types';
 import './UsersList.css';
 
 export default function UsersList() {
     const { t } = useTranslation();
+    // Farms come from GET /auth/me/farms (every farm for a super admin). Memberships
+    // can only be read and changed where the caller is farm admin, so those are
+    // the farms offered here.
+    const { myFarms: farms, canAdminFarm } = useSession();
+    const adminFarms = farms.filter(f => canAdminFarm(f.id));
 
     const [users, setUsers] = useState<UserResponse[]>([]);
-    const [farms, setFarms] = useState<Farm[]>([]);
     const [memberships, setMemberships] = useState<Record<string, FarmUserDetail[]>>({});
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
 
     // Search and Filter States
@@ -41,18 +47,19 @@ export default function UsersList() {
 
     useEffect(() => {
         loadData();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     const loadData = async () => {
         setLoading(true);
+        setLoadError(null);
         try {
             const usersData = await usersApi.getAll();
-            const farmsData = await farmsApi.getAll();
-            
-            // Fetch memberships for all farms in parallel
+
+            // Fetch memberships for every farm the caller administers, in parallel
             const membershipsData: Record<string, FarmUserDetail[]> = {};
             await Promise.all(
-                farmsData.map(async (farm) => {
+                adminFarms.map(async (farm) => {
                     try {
                         const members = await farmUsersApi.getByFarm(farm.id);
                         membershipsData[farm.id] = members;
@@ -64,10 +71,10 @@ export default function UsersList() {
             );
 
             setUsers(usersData);
-            setFarms(farmsData);
             setMemberships(membershipsData);
         } catch (error) {
             console.error('Failed to load users data', error);
+            setLoadError(error instanceof Error ? error.message : 'Unknown error');
         } finally {
             setLoading(false);
         }
@@ -340,6 +347,10 @@ export default function UsersList() {
                     <Loader2 className="spinner" size={24} style={{ animation: 'spin 1s linear infinite' }} />
                     <span>{t('users.loadingText')}</span>
                 </div>
+            ) : loadError ? (
+                <div className="users-table-panel" style={{ padding: '24px', color: 'var(--text-muted)' }}>
+                    {t('users.loadFailed', { error: loadError })}
+                </div>
             ) : (
                 <div className="users-table-panel">
                     <table className="users-table">
@@ -513,7 +524,7 @@ export default function UsersList() {
                                     </div>
                                 </div>
 
-                                {createForm.global_role === 'user' && farms.length > 0 && (
+                                {createForm.global_role === 'user' && adminFarms.length > 0 && (
                                     <fieldset style={{ border: '1px solid var(--border-input)', borderRadius: '8px', padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
                                         <legend style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', padding: '0 8px', textTransform: 'uppercase' }}>
                                             {t('users.optionalFarmLabel')}
@@ -525,7 +536,7 @@ export default function UsersList() {
                                                 onChange={e => setCreateForm({ ...createForm, assignFarmId: e.target.value })}
                                             >
                                                 <option value="">{t('users.noAssignment')}</option>
-                                                {farms.map(f => (
+                                                {adminFarms.map(f => (
                                                     <option key={f.id} value={f.id}>{f.name} ({f.code})</option>
                                                 ))}
                                             </select>
@@ -666,20 +677,22 @@ export default function UsersList() {
                                                                 {t('users.roleLabel')} {mem.role === 'admin' ? t('users.roleAdmin') : mem.role === 'operator' ? t('users.roleOperator') : t('users.roleViewer')}
                                                             </span>
                                                         </div>
-                                                        <button
-                                                            type="button"
-                                                            style={{ background: 'transparent', border: 'none', color: 'var(--color-danger)', fontSize: '11px', fontWeight: 600, cursor: 'pointer' }}
-                                                            onClick={() => handleRevokeFarmAccess(mem.id)}
-                                                        >
-                                                            {t('users.revokeBtn')}
-                                                        </button>
+                                                        {canAdminFarm(mem.farm_id) && (
+                                                            <button
+                                                                type="button"
+                                                                style={{ background: 'transparent', border: 'none', color: 'var(--color-danger)', fontSize: '11px', fontWeight: 600, cursor: 'pointer' }}
+                                                                onClick={() => handleRevokeFarmAccess(mem.id)}
+                                                            >
+                                                                {t('users.revokeBtn')}
+                                                            </button>
+                                                        )}
                                                     </div>
                                                 ))}
                                             </div>
                                         )}
 
                                         {/* Add Membership Form - Only shown when there are available farms to grant */}
-                                        {farms.some(f => !userMemberships.some(m => m.farm_id === f.id)) && (
+                                        {adminFarms.some(f => !userMemberships.some(m => m.farm_id === f.id)) && (
                                             <div style={{ borderTop: '1px dashed var(--border)', paddingTop: '12px', marginTop: '4px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                                                 <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-main)' }}>{t('users.grantAccessTitle')}</span>
                                                 <div className="grant-access-row">
@@ -689,7 +702,7 @@ export default function UsersList() {
                                                         onChange={e => setNewAccessFarmId(e.target.value)}
                                                     >
                                                         <option value="">{t('users.chooseFarmPlaceholder')}</option>
-                                                        {farms
+                                                        {adminFarms
                                                             .filter(f => !userMemberships.some(m => m.farm_id === f.id))
                                                             .map(f => (
                                                                 <option key={f.id} value={f.id}>{f.name}</option>

@@ -18,7 +18,7 @@ import {
     LineChart as LineChartIcon,
     X
 } from 'lucide-react';
-import { healthApi, farmsApi } from '../../api/services';
+import { healthApi, farmsApi, ApiError } from '../../api/services';
 import {
     Farm,
     InfraHealthResponse,
@@ -319,8 +319,7 @@ export default function SystemHealth() {
             setFleet(fleetRes.value);
             setFleetForbidden(false);
         } else {
-            const msg = String(fleetRes.reason?.message || '');
-            setFleetForbidden(msg.includes('403'));
+            setFleetForbidden(fleetRes.reason instanceof ApiError && fleetRes.reason.status === 403);
             setFleet(null);
         }
 

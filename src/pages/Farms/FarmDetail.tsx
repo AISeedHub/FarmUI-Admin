@@ -5,6 +5,7 @@ import { ArrowLeft, Plus, Edit2, Trash2, Activity, Power, LayoutGrid, Settings2,
 import YAML from 'yaml';
 import { Farm, Zone, Device, Register, RegisterInUseByVirtualSensors, BlockerItem, DeleteConflict } from '../../types';
 import { farmsApi, zonesApi, devicesApi, registersApi, ApiError } from '../../api/services';
+import { useSession } from '../../auth/session';
 import { displayNamesToText, emptyDisplayNamesText, parseDisplayNamesText } from '../../utils/displayNames';
 import { CODE_MAX_LENGTH, codeFollowsName, slugifyCode } from '../../utils/code';
 import AutomationsTab from './components/AutomationsTab';
@@ -28,6 +29,10 @@ export default function FarmDetail() {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
     const { t, i18n } = useTranslation();
+    // Farm configuration (zones, devices, registers, cameras) is written by the
+    // farm's admins and super admins only; everyone else gets the read-only view.
+    const { canAdminFarm } = useSession();
+    const canConfigure = !!id && canAdminFarm(id);
 
     const [activeTab, setActiveTab] = useState<'config' | 'automations' | 'presets' | 'virtualSensors' | 'analytics' | 'cameras' | 'control'>('config');
 
@@ -320,10 +325,15 @@ export default function FarmDetail() {
             delete processedData.displayNamesStr;
         }
 
-        if (zoneModal.type === 'new') {
-            await zonesApi.create({ ...processedData, farm_id: id, is_active: true } as Omit<Zone, 'id' | 'created_at'>);
-        } else {
-            await zonesApi.update(processedData.id!, processedData as Zone);
+        try {
+            if (zoneModal.type === 'new') {
+                await zonesApi.create({ ...processedData, farm_id: id, is_active: true } as Omit<Zone, 'id' | 'created_at'>);
+            } else {
+                await zonesApi.update(processedData.id!, processedData as Zone);
+            }
+        } catch (err) {
+            alert(t('detail.saveFailed', { error: err instanceof Error ? err.message : 'Unknown error' }));
+            return;
         }
         setZoneModal({ ...zoneModal, isOpen: false });
         loadData();
@@ -361,6 +371,7 @@ export default function FarmDetail() {
         const processedData = {
             ...deviceModal.data,
             unit_id: deviceModal.data.unit_id !== undefined && String(deviceModal.data.unit_id) !== '' ? Number(deviceModal.data.unit_id) : 1,
+            display_order: deviceModal.data.display_order !== undefined && String(deviceModal.data.display_order) !== '' ? Number(deviceModal.data.display_order) : 1,
             zone_id: deviceModal.data.zone_id || null,
             // "" is a 422 — no group is always sent as null.
             group_code: deviceModal.data.group_code || null,
@@ -389,10 +400,15 @@ export default function FarmDetail() {
             processedData.display_names = dn.value;
             delete processedData.displayNamesStr;
         }
-        if (deviceModal.type === 'new') {
-            await devicesApi.create({ ...processedData, farm_id: id } as Omit<Device, 'id' | 'created_at'>);
-        } else {
-            await devicesApi.update(processedData.id!, processedData as Device);
+        try {
+            if (deviceModal.type === 'new') {
+                await devicesApi.create({ ...processedData, farm_id: id } as Omit<Device, 'id' | 'created_at'>);
+            } else {
+                await devicesApi.update(processedData.id!, processedData as Device);
+            }
+        } catch (err) {
+            alert(t('detail.saveFailed', { error: err instanceof Error ? err.message : 'Unknown error' }));
+            return;
         }
         setDeviceModal({ ...deviceModal, isOpen: false });
         loadData();
@@ -449,21 +465,26 @@ export default function FarmDetail() {
             }
         }
 
-        if (registerModal.type === 'new') {
-            const data: Omit<Register, 'id' | 'created_at'> = {
-                ...processedData,
-                device_id: registerModal.deviceId,
-                code: processedData.code || '',
-                unit: processedData.unit || '',
-                writable: processedData.writable ?? false,
-                data_type: processedData.data_type || 'FLOAT',
-                role: processedData.role || 'value',
-                is_signed: processedData.is_signed ?? false,
-                is_active: processedData.is_active ?? true
-            } as Omit<Register, 'id' | 'created_at'>;
-            await registersApi.create(data);
-        } else {
-            await registersApi.update(processedData.id!, processedData as Register);
+        try {
+            if (registerModal.type === 'new') {
+                const data: Omit<Register, 'id' | 'created_at'> = {
+                    ...processedData,
+                    device_id: registerModal.deviceId,
+                    code: processedData.code || '',
+                    unit: processedData.unit || '',
+                    writable: processedData.writable ?? false,
+                    data_type: processedData.data_type || 'FLOAT',
+                    role: processedData.role || 'value',
+                    is_signed: processedData.is_signed ?? false,
+                    is_active: processedData.is_active ?? true
+                } as Omit<Register, 'id' | 'created_at'>;
+                await registersApi.create(data);
+            } else {
+                await registersApi.update(processedData.id!, processedData as Register);
+            }
+        } catch (err) {
+            alert(t('detail.saveFailed', { error: err instanceof Error ? err.message : 'Unknown error' }));
+            return;
         }
         setRegisterModal({ ...registerModal, isOpen: false, data: {} });
         loadData();
@@ -506,14 +527,19 @@ export default function FarmDetail() {
             URL.revokeObjectURL(url);
         } catch (error) {
             console.error('Failed to export config', error);
-            alert('Failed to export configuration.');
+            alert(`Failed to export configuration: ${error instanceof Error ? error.message : 'Unknown error'}`);
         } finally {
             setExporting(false);
         }
     };
 
     const toggleRegisterActive = async (reg: Register) => {
-        await registersApi.update(reg.id, { ...reg, is_active: !reg.is_active });
+        try {
+            await registersApi.update(reg.id, { ...reg, is_active: !reg.is_active });
+        } catch (err) {
+            alert(t('detail.saveFailed', { error: err instanceof Error ? err.message : 'Unknown error' }));
+            return;
+        }
         loadData();
     };
 
@@ -682,7 +708,7 @@ export default function FarmDetail() {
                                             >
                                                 <Lock size={13} /> {t('detail.configDoneBtn')}
                                             </button>
-                                        ) : (
+                                        ) : canConfigure && (
                                             <button
                                                 className="edit-toggle-btn flex-center"
                                                 onClick={() => setEditNoticeOpen(true)}
@@ -864,7 +890,7 @@ export default function FarmDetail() {
                                         <div className="column-header-row">
                                             <h3 className="column-title">{t('detail.devices')}</h3>
                                             {configEditMode && selectedZoneId && selectedZoneId !== 'unassigned' && (
-                                                <button className="add-btn-small" onClick={() => setDeviceModal({ isOpen: true, type: 'new', data: { is_active: true, device_kind: 'sensor', device_type: 'sensor_group', unit_id: zones.find(z => z.id === selectedZoneId)?.default_unit_id || 1, zone_id: selectedZoneId, displayNamesStr: emptyDisplayNamesText() } })}>
+                                                <button className="add-btn-small" onClick={() => setDeviceModal({ isOpen: true, type: 'new', data: { is_active: true, device_kind: 'sensor', device_type: 'sensor_group', unit_id: zones.find(z => z.id === selectedZoneId)?.default_unit_id || 1, display_order: currentZoneDevices.length + 1, zone_id: selectedZoneId, displayNamesStr: emptyDisplayNamesText() } })}>
                                                     <Plus size={12} /> {t('btn.addDevice')}
                                                 </button>
                                             )}
@@ -961,7 +987,7 @@ export default function FarmDetail() {
 
                     {activeTab === 'virtualSensors' && <VirtualSensorsPanel farmId={id!} />}
 
-                    {activeTab === 'cameras' && <CamerasTab farmId={id!} zones={zones} onZonesChanged={reloadZones} />}
+                    {activeTab === 'cameras' && <CamerasTab farmId={id!} zones={zones} onZonesChanged={reloadZones} canEdit={canConfigure} />}
 
                     {activeTab === 'control' && <ControlPanel farmId={id!} />}
 
@@ -1241,6 +1267,10 @@ export default function FarmDetail() {
                             <div className="form-group">
                                 <label>{t('detail.unitId')}</label>
                                 <input type="number" value={deviceModal.data.unit_id ?? 1} onChange={e => setDeviceModal({ ...deviceModal, data: { ...deviceModal.data, unit_id: Number(e.target.value) } })} />
+                            </div>
+                            <div className="form-group">
+                                <label>{t('detail.displayOrder')}</label>
+                                <input type="number" value={deviceModal.data.display_order ?? 1} onChange={e => setDeviceModal({ ...deviceModal, data: { ...deviceModal.data, display_order: Number(e.target.value) } })} />
                             </div>
                         </div>
                         <div className="modal-actions">

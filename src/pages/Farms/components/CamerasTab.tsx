@@ -13,6 +13,9 @@ interface CamerasTabProps {
     // Called after a camera-zone is created via the shared /zones API so the parent
     // can refresh its zone list (the picker reads zones from props).
     onZonesChanged?: () => void | Promise<void>;
+    // Camera and camera-zone writes need the farm's admin (or a super admin).
+    // Without it the tab is read-only: no create / edit / toggle / delete.
+    canEdit: boolean;
 }
 
 const PROTOCOLS: StreamProtocol[] = ['webrtc', 'hls', 'rtsp'];
@@ -32,7 +35,7 @@ type CameraForm = Partial<Camera> & {
     displayNamesStr?: string;
 };
 
-export default function CamerasTab({ farmId, zones, onZonesChanged }: CamerasTabProps) {
+export default function CamerasTab({ farmId, zones, onZonesChanged, canEdit }: CamerasTabProps) {
     const { t, i18n } = useTranslation();
 
     const [cameras, setCameras] = useState<Camera[]>([]);
@@ -327,10 +330,12 @@ export default function CamerasTab({ farmId, zones, onZonesChanged }: CamerasTab
                                 <option value="unassigned">{t('detail.unassigned')}</option>
                             )}
                         </select>
-                        <button className="primary-btn flex-center" onClick={openCreate}>
-                            <Plus size={14} />
-                            {t('camera.newCamera')}
-                        </button>
+                        {canEdit && (
+                            <button className="primary-btn flex-center" onClick={openCreate}>
+                                <Plus size={14} />
+                                {t('camera.newCamera')}
+                            </button>
+                        )}
                     </div>
                 </div>
 
@@ -408,23 +413,26 @@ export default function CamerasTab({ farmId, zones, onZonesChanged }: CamerasTab
                                     })()}
                                 </div>
 
-                                <div className="camera-footer">
-                                    <div
-                                        className={`toggle ${cam.is_active ? 'on' : 'off'}`}
-                                        title={t('camera.toggleTip')}
-                                        onClick={() => handleToggleActive(cam)}
-                                    >
-                                        <div className="knob"></div>
+                                {/* On/off state is already on the thumbnail's status pill. */}
+                                {canEdit && (
+                                    <div className="camera-footer">
+                                        <div
+                                            className={`toggle ${cam.is_active ? 'on' : 'off'}`}
+                                            title={t('camera.toggleTip')}
+                                            onClick={() => handleToggleActive(cam)}
+                                        >
+                                            <div className="knob"></div>
+                                        </div>
+                                        <div className="footer-actions">
+                                            <button className="icon-btn" title={t('camera.editTip')} onClick={() => openEdit(cam)}>
+                                                <Pencil size={13} />
+                                            </button>
+                                            <button className="icon-btn danger" title={t('camera.deleteTip')} onClick={() => handleDelete(cam)}>
+                                                <Trash2 size={13} />
+                                            </button>
+                                        </div>
                                     </div>
-                                    <div className="footer-actions">
-                                        <button className="icon-btn" title={t('camera.editTip')} onClick={() => openEdit(cam)}>
-                                            <Pencil size={13} />
-                                        </button>
-                                        <button className="icon-btn danger" title={t('camera.deleteTip')} onClick={() => handleDelete(cam)}>
-                                            <Trash2 size={13} />
-                                        </button>
-                                    </div>
-                                </div>
+                                )}
                             </div>
                         ))}
                     </div>

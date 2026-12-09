@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Plus, Edit2, Trash2, Power, PowerOff, CloudSun } from 'lucide-react';
 import { Farm, UserResponse } from '../../types';
 import { farmsApi, authApi, farmUsersApi } from '../../api/services';
+import { useSession } from '../../auth/session';
 import { CODE_MAX_LENGTH } from '../../utils/code';
 import {
     AI_REPORT_CROP_OPTIONS,
@@ -16,9 +17,13 @@ import './FarmsList.css';
 export default function FarmsList() {
     const { t } = useTranslation();
     const navigate = useNavigate();
-    const [farms, setFarms] = useState<Farm[]>([]);
+    // GET /auth/me/farms: the user's own farms (every farm for a super admin).
+    // It carries only the card fields, so the edit form loads the full farm itself.
+    const { myFarms: farms, reloadFarms, isSuperAdmin, canAdminFarm } = useSession();
     const [loading, setLoading] = useState(true);
     const [isEditing, setIsEditing] = useState<string | null>(null);
+    // Full record of the farm being edited (GET /farms/{id}); null while creating.
+    const [editingFarm, setEditingFarm] = useState<Farm | null>(null);
     const [formData, setFormData] = useState<Partial<Farm>>({});
     const [warnAreasText, setWarnAreasText] = useState('');
     const [saving, setSaving] = useState(false);
@@ -36,8 +41,7 @@ export default function FarmsList() {
     const loadFarms = async () => {
         setLoading(true);
         try {
-            const data = await farmsApi.getAll();
-            setFarms(data);
+            await reloadFarms();
         } catch (err: any) {
             alert(t('farms.loadFailed', { error: err?.message || 'Unknown error' }));
         } finally {
@@ -47,6 +51,7 @@ export default function FarmsList() {
 
     const handleCreate = async () => {
         setIsEditing('new');
+        setEditingFarm(null);
         setWarnAreasText('');
         setFormData({
             code: '',
@@ -69,18 +74,10 @@ export default function FarmsList() {
         setSelectedAdminUserId('');
         setSelectedCloneSourceId('');
 
-        // Load dropdown data
+        // Load dropdown data (the clone-source list is the farm list already on screen)
         setDropdownsLoading(true);
         try {
-            const [usersData, farmsData] = await Promise.all([
-                authApi.getUsers(),
-                farmsApi.getAll()
-            ]);
-            setUsers(usersData);
-            setFarms(prev => {
-                // Merge fresh data but keep UI consistent
-                return farmsData.length > 0 ? farmsData : prev;
-            });
+            setUsers(await authApi.getUsers());
         } catch (err) {
             console.error('Failed to load dropdown data:', err);
         } finally {
@@ -88,11 +85,17 @@ export default function FarmsList() {
         }
     };
 
-    const handleEdit = (e: React.MouseEvent, farm: Farm) => {
+    const handleEdit = async (e: React.MouseEvent, farmId: string) => {
         e.stopPropagation();
-        setIsEditing(farm.id);
-        setFormData({ ...farm });
-        setWarnAreasText((farm.kma_warn_areas || []).join(', '));
+        try {
+            const farm = await farmsApi.getById(farmId);
+            setEditingFarm(farm);
+            setIsEditing(farm.id);
+            setFormData({ ...farm });
+            setWarnAreasText((farm.kma_warn_areas || []).join(', '));
+        } catch (err) {
+            alert(t('farms.loadFailed', { error: err instanceof Error ? err.message : 'Unknown error' }));
+        }
     };
 
     const handleDelete = async (e: React.MouseEvent, id: string) => {
@@ -107,7 +110,7 @@ export default function FarmsList() {
         }
     };
 
-    const toggleActive = async (e: React.MouseEvent, farm: Farm) => {
+    const toggleActive = async (e: React.MouseEvent, farm: { id: string; is_active: boolean }) => {
         e.stopPropagation();
         try {
             await farmsApi.update(farm.id, { is_active: !farm.is_active });
@@ -118,7 +121,7 @@ export default function FarmsList() {
     };
 
     const isCreateMode = isEditing === 'new';
-    const currentFarm = isEditing && isEditing !== 'new' ? farms.find(f => f.id === isEditing) : null;
+    const currentFarm = isEditing && isEditing !== 'new' ? editingFarm : null;
     const showKmaGroup = isCreateMode || Boolean(currentFarm && 'kma_asos_stn' in currentFarm);
 
     const warnAreaIssues = useMemo(() => {
@@ -139,7 +142,7 @@ export default function FarmsList() {
             return;
         }
 
-        const originalFarm = farms.find(f => f.id === isEditing);
+        const originalFarm = currentFarm;
         const wasCropSupported = hasCropKnowledge(originalFarm?.primary_crop);
         const isCropSupported = hasCropKnowledge(formData.primary_crop);
         if (!isCreateMode && wasCropSupported && !isCropSupported) {
@@ -252,9 +255,12 @@ export default function FarmsList() {
         <div className="farms-container">
             <div className="page-header">
                 <h2>{t('farms.title')}</h2>
-                <button className="primary flex-center" onClick={handleCreate}>
-                    <Plus size={18} /> {t('btn.create')}
-                </button>
+                {/* Creating (and cloning into) a farm is super admin only. */}
+                {isSuperAdmin && (
+                    <button className="primary flex-center" onClick={handleCreate}>
+                        <Plus size={18} /> {t('btn.create')}
+                    </button>
+                )}
             </div>
 
             {loading ? (
@@ -283,17 +289,22 @@ export default function FarmsList() {
                                 </div>
                             </div>
 
-                            <div className="card-actions">
-                                <button title="Toggle Active" onClick={(e) => toggleActive(e, farm)} className="action-btn">
-                                    {farm.is_active ? <PowerOff size={16} /> : <Power size={16} />}
-                                </button>
-                                <button title="Edit" onClick={(e) => handleEdit(e, farm)} className="action-btn">
-                                    <Edit2 size={16} />
-                                </button>
-                                <button title="Delete" onClick={(e) => handleDelete(e, farm.id)} className="action-btn delete">
-                                    <Trash2 size={16} />
-                                </button>
-                            </div>
+                            {/* Editing a farm needs its farm admin; deleting it, a super admin. */}
+                            {canAdminFarm(farm.id) && (
+                                <div className="card-actions">
+                                    <button title="Toggle Active" onClick={(e) => toggleActive(e, farm)} className="action-btn">
+                                        {farm.is_active ? <PowerOff size={16} /> : <Power size={16} />}
+                                    </button>
+                                    <button title="Edit" onClick={(e) => handleEdit(e, farm.id)} className="action-btn">
+                                        <Edit2 size={16} />
+                                    </button>
+                                    {isSuperAdmin && (
+                                        <button title="Delete" onClick={(e) => handleDelete(e, farm.id)} className="action-btn delete">
+                                            <Trash2 size={16} />
+                                        </button>
+                                    )}
+                                </div>
+                            )}
                         </div>
                     ))}
                 </div>

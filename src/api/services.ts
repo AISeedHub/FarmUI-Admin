@@ -1,10 +1,9 @@
 
 
+import i18n from '../i18n';
 import { Farm, Zone, Device, Register, UserResponse, FarmUserCreate, FarmUserResponse, FarmCloneRequest, FarmCloneResponse, AutomationScene, AutomationActivityMap, ExecutionHistoryRow, AutomationDetail, AutomationCreatePayload, AutomationFullUpdatePayload, UserCreate, FarmUserDetail, MyFarmResponse, FleetFrequencyResponse, NotificationChannel, NotificationEventType, NotificationLogPage, NotificationTemplate, PresetFullPayload, PresetPackagePayload, PresetPackageRule, PresetAvailable, PresetTuneValue, InfraHealthResponse, EdgeHealthFleetResponse, EdgeHealthHistoryResponse, Camera, CameraCreate, CameraUpdate, VirtualSensor, VirtualSensorCreate, VirtualSensorUpdate, SlaveSensorReading, PlainWriteResponse, ActuatorCommandHistoryPage, UsageQueryParams, UsageResponse, UsageCallsQueryParams, UsageCallPage, AiReportDetail } from '../types';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
-// Auth-action endpoints stay under /auth (login, me, me/farms).
-const AUTH_BASE_URL = `${API_BASE_URL}/auth`;
 
 // Error that keeps the HTTP status and the parsed `detail` body around.
 // Several endpoints answer 409 with a structured detail (e.g. the virtual sensors
@@ -24,6 +23,12 @@ export class ApiError extends Error {
 
     private static describe(status: number, statusText: string, detail: unknown): string {
         const text = ApiError.detailText(detail);
+        // Every caller shows err.message, so a 403 reads as "no permission" everywhere
+        // without each screen special-casing it. FarmBE's reason stays in brackets.
+        if (status === 403) {
+            const noPermission = i18n.t('errors.noPermission');
+            return text ? `${noPermission} (${text})` : noPermission;
+        }
         return text ? `API Error: ${status} — ${text}` : `API Error: ${status} ${statusText}`;
     }
 
@@ -49,40 +54,70 @@ export class ApiError extends Error {
     }
 }
 
-// Helper function to handle fetch responses
-const fetchJson = async (url: string, options?: RequestInit) => {
-    const token = localStorage.getItem('access_token');
+const TOKEN_KEY = 'access_token';
+
+// Why the session ended. Carried on the 'auth:expired' event so the login page
+// can tell the user (App.tsx listens for it).
+export type SessionEndReason = 'expired' | 'inactive';
+
+const endSession = (reason: SessionEndReason) => {
+    localStorage.removeItem(TOKEN_KEY);
+    window.dispatchEvent(new CustomEvent<{ reason: SessionEndReason }>('auth:expired', { detail: { reason } }));
+};
+
+const readApiError = async (response: Response): Promise<ApiError> => {
+    let detail: unknown = null;
+    try {
+        const body = await response.json();
+        detail = body?.detail ?? body;
+    } catch {
+        // Non-JSON error body (proxy HTML, empty 5xx) — status alone has to do.
+    }
+    return new ApiError(response.status, response.statusText, detail);
+};
+
+// The one place a request to FarmBE is built and the bearer token is attached.
+// `path` is always relative to API_BASE_URL, so the token can only reach FarmBE:
+// camera stream URLs, the Dashboard and any other host never go through here.
+// `auth: false` is for the login call only — no token, and its 401 (wrong
+// password) must not be read as an expired session.
+const request = async (path: string, options: RequestInit = {}, { auth = true } = {}): Promise<Response> => {
+    if (!path.startsWith('/') || path.startsWith('//')) {
+        throw new Error(`Expected a FarmBE path, got "${path}"`);
+    }
+    const token = auth ? localStorage.getItem(TOKEN_KEY) : null;
     const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         // Bỏ qua trang cảnh báo của ngrok-free (nếu không có, ngrok trả HTML không kèm header CORS)
         'ngrok-skip-browser-warning': 'true',
-        ...((options?.headers as Record<string, string>) || {})
+        ...((options.headers as Record<string, string>) || {})
     };
     if (token) {
         headers['Authorization'] = `Bearer ${token}`;
     }
 
-    const response = await fetch(`${API_BASE_URL}${url}`, {
-        ...options,
-        headers
-    });
+    const response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers });
+    if (response.ok) return response;
 
-    if (!response.ok) {
-        if (response.status === 401) {
-            localStorage.removeItem('access_token');
-            window.dispatchEvent(new CustomEvent('auth:expired'));
-        }
-        let detail: unknown = null;
-        try {
-            const body = await response.json();
-            detail = body?.detail ?? body;
-        } catch {
-            // Non-JSON error body (proxy HTML, empty 5xx) — status alone has to do.
-        }
-        throw new ApiError(response.status, response.statusText, detail);
+    const error = await readApiError(response);
+    // End only the session this request was sent with: a late 401 from before a
+    // re-login must not throw the new session out as well.
+    if (auth && localStorage.getItem(TOKEN_KEY) === token) {
+        if (error.status === 401) endSession('expired');
+        // 400 is not only "Inactive user", so this one is matched on the detail too.
+        else if (error.status === 400 && error.detail === 'Inactive user') endSession('inactive');
     }
+    throw error;
+};
 
+const fetchJson = async (path: string, options?: RequestInit) => {
+    const response = await request(path, options);
     return response.json();
+};
+
+const fetchText = async (path: string, options?: RequestInit): Promise<string> => {
+    const response = await request(path, options);
+    return response.text();
 };
 
 export const farmsApi = {
@@ -228,27 +263,26 @@ export const camerasApi = {
     }
 };
 
+// Auth-action endpoints stay under /auth (login, me, me/farms).
 export const authApi = {
     login: async (credentials: { username: string; password: string }): Promise<{ access_token: string; token_type: string }> => {
-        const response = await fetch(`${AUTH_BASE_URL}/login`, {
+        const response = await request('/auth/login', {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'ngrok-skip-browser-warning': 'true',
-            },
             body: JSON.stringify(credentials),
-        });
-
-        if (!response.ok) {
-            throw new Error(`Login Error: ${response.status} ${response.statusText}`);
-        }
-
+        }, { auth: false });
         return response.json();
+    },
+    // The signed-in user, incl. global_role ('super_admin' | 'user').
+    getMe: (): Promise<UserResponse> => {
+        return fetchJson('/auth/me');
     },
     // User CRUD moved out of /auth into the /users resource router (Phase 2).
     getUsers: (): Promise<UserResponse[]> => {
         return fetchJson('/users');
     },
+    // Farms the signed-in user belongs to, with their role in each. Super admins
+    // get every farm with role null. Every farm list outside the super-admin-only
+    // screens reads this, not GET /farms (super admin only from wave 2).
     getMyFarms: (): Promise<MyFarmResponse[]> => {
         return fetchJson('/auth/me/farms');
     }
@@ -334,23 +368,8 @@ export const automationsApi = {
         const result = await fetchJson(`/automations/${id}`, { method: 'DELETE' });
         return result.success ?? true;
     },
-    exportRules: async (farmId: string): Promise<string> => {
-        const token = localStorage.getItem('access_token');
-        const headers: Record<string, string> = {
-            'ngrok-skip-browser-warning': 'true',
-        };
-        if (token) {
-            headers['Authorization'] = `Bearer ${token}`;
-        }
-        const response = await fetch(`${API_BASE_URL}/farms/${farmId}/rules?format=yaml`, { headers });
-        if (!response.ok) {
-            if (response.status === 401) {
-                localStorage.removeItem('access_token');
-                window.dispatchEvent(new CustomEvent('auth:expired'));
-            }
-            throw new Error(`API Error: ${response.status} ${response.statusText}`);
-        }
-        return response.text();
+    exportRules: (farmId: string): Promise<string> => {
+        return fetchText(`/farms/${farmId}/rules?format=yaml`);
     },
     publishRules: (farmId: string): Promise<{ success: boolean; message?: string }> => {
         return fetchJson(`/farms/${farmId}/rules/publish`, {
@@ -685,7 +704,7 @@ export const healthApi = {
         return fetchJson('/health');
     },
     // Fleet edge-health overview — latest snapshot per farm. super_admin only
-    // (throws "API Error: 403" otherwise).
+    // (ApiError with status 403 otherwise).
     getFleetEdgeHealth: (): Promise<EdgeHealthFleetResponse> => {
         return fetchJson('/admin/edge-health');
     },
